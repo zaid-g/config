@@ -310,23 +310,30 @@ function CLEAN_FILENAME() {
 }
 
 function PROCESS_DOWNLOAD_FILES_PATHS() {
-    local prefix_to_add_to_file_name="" file_count=1 file_name downloads_file_path cleaned_filename destination_filename
-    if [[ "$1" =~ ^[0-9]+$ ]] && [[ -n "$2" ]]; then
-        file_count="$1"; prefix_to_add_to_file_name="$2"
-    elif [[ "$1" =~ ^[0-9]+$ ]]; then
-        file_count="$1"
-    elif [[ -n "$1" ]]; then
-        prefix_to_add_to_file_name="$1"
+    local file_count="" prefix_to_add_to_file_name=""
+    if [[ "$1" == -<-> ]]; then
+        file_count="${1#-}"
+        shift
     fi
-    local actual_file_count=$(ls ~/Downloads 2>/dev/null | wc -l | tr -d ' ')
-    (( file_count > actual_file_count )) && file_count=$actual_file_count
-    local file_names_in_downloads=$(ls -Artc ~/Downloads 2>/dev/null | tail -n $file_count)
-    [[ -z "$file_names_in_downloads" ]] && { echo "No files found" >&2; return 1; }
-    echo "$file_names_in_downloads" | while IFS= read -r file_name; do
-        downloads_file_path="$HOME/Downloads/$file_name"
-        cleaned_filename=$(CLEAN_FILENAME "$file_name")
-        destination_filename="${prefix_to_add_to_file_name:+${prefix_to_add_to_file_name}_}$cleaned_filename"
-        echo "$downloads_file_path|$destination_filename"
+    (( $# > 1 )) && { echo "Error: expected [-N] [prefix]" >&2; return 1; }
+    [[ "$1" == -* ]] && { echo "Error: '$1' is neither a count (-N) nor a prefix" >&2; return 1; }
+    prefix_to_add_to_file_name="$1"
+    local -a file_names_newest_first=(${(f)"$(ls -tc ~/Downloads 2>/dev/null)"})
+    local downloads_file_count=${#file_names_newest_first}
+    (( downloads_file_count == 0 )) && { echo "No files found" >&2; return 1; }
+    if [[ -z "$file_count" ]]; then
+        { : >/dev/tty } 2>/dev/null || { echo "Error: no terminal to ask how many files; pass -N" >&2; return 1; }
+        local answer
+        printf 'Count [1]: ' >/dev/tty
+        read -r answer </dev/tty || return 1
+        file_count="${answer:-1}"
+        [[ "$file_count" == <-> ]] || { echo "Cancelled" >&2; return 1; }
+    fi
+    (( file_count >= 1 && file_count <= downloads_file_count )) \
+        || { echo "Error: asked for $file_count files, Downloads has $downloads_file_count" >&2; return 1; }
+    local file_name
+    for file_name in "${(@Oa)file_names_newest_first[1,file_count]}"; do
+        echo "$HOME/Downloads/$file_name|${prefix_to_add_to_file_name:+${prefix_to_add_to_file_name}_}$(CLEAN_FILENAME "$file_name")"
     done
 }
 
@@ -430,6 +437,11 @@ function LLD() {
 
 #  %% --- [FP] ---:
 
+function FPD() {
+    [[ $# -gt 1 || ( -n "$1" && "$1" != -<-> ) ]] && { echo "Usage: FPD [-N]" >&2; return 1; }
+    PROCESS_DOWNLOAD_FILES_PATHS "$@" | cut -d'|' -f1
+}
+
 function FPBP() {
     local brain_parent_path file_name
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
@@ -445,16 +457,16 @@ function FPBP() {
 #  %% --- [rm] ---:
 
 function RMD() {
+    [[ $# -gt 1 || ( -n "$1" && "$1" != -<-> ) ]] && { echo "Usage: RMD [-N]" >&2; return 1; }
     local downloads_file_path destination_filename
     PROCESS_DOWNLOAD_FILES_PATHS "$@" | while IFS='|' read -r downloads_file_path destination_filename; do
         rm -rf "$downloads_file_path" && echo "Removed: $downloads_file_path"
     done
+    echo "\n\033[2mNext: $(PROCESS_DOWNLOAD_FILES_PATHS -1 | cut -d'|' -f1)\033[0m"
 }
 
 #  %% --- [mv] ---:
 
-# rename the latest Downloads files in place to their cleaned name (optional prefix),
-# same arguments as MVFD: RD [count] [prefix]
 function RD() {
     local downloads_file_path destination_filename destination_file_path
     PROCESS_DOWNLOAD_FILES_PATHS "$@" | while IFS='|' read -r downloads_file_path destination_filename; do
@@ -476,17 +488,7 @@ function MVFD() {
     PROCESS_DOWNLOAD_FILES_PATHS "$@" | while IFS='|' read -r downloads_file_path destination_filename; do
         mv "$downloads_file_path" "$destination_filename" && printf "\033[2m%s ->\033[0m\n\033[32m%s\033[0m\n" "$downloads_file_path" "$(readlink -f "$destination_filename")"
     done
-    echo "\n\033[2mNext: $(PROCESS_DOWNLOAD_FILES_PATHS 1 | cut -d'|' -f1)\033[0m"
-}
-
-function MVFDTBP() {
-    local brain_parent_path
-    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
-    local downloads_file_path destination_filename
-    PROCESS_DOWNLOAD_FILES_PATHS "$@" | while IFS='|' read -r downloads_file_path destination_filename; do
-        mv "$downloads_file_path" "$brain_parent_path/$(basename "$destination_filename")" && printf "\033[2m%s ->\033[0m\n\033[32m%s\033[0m\n" "$downloads_file_path" "$(readlink -f "$brain_parent_path/$(basename "$destination_filename")")"
-    done
-    echo "\n\033[2mNext: $(PROCESS_DOWNLOAD_FILES_PATHS 1 | cut -d'|' -f1)\033[0m"
+    echo "\n\033[2mNext: $(PROCESS_DOWNLOAD_FILES_PATHS -1 | cut -d'|' -f1)\033[0m"
 }
 
 # mv folders from local filesystem to local Downloads and touch timestamp
@@ -509,7 +511,7 @@ function MVTBP() {
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
     local file_path cleaned_filename
     for file_path in "$@"; do
-        cleaned_filename=$(CLEAN_FILENAME "$(basename "$file_path")")
+        cleaned_filename=$(CLEAN_FILENAME "$(basename "$(readlink -f "$file_path")")")
         mv -v "$file_path" "$brain_parent_path/$cleaned_filename"
     done
 }
@@ -518,19 +520,6 @@ function MVDTBP() {
     local brain_parent_path
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
     (cd "$brain_parent_path" && MVFD "$@")
-}
-
-# mv folders from local filesystem to trash
-function MVTT() {
-    local file_path
-    [[ $# -eq 0 ]] && { echo "Usage: <command> <path>..."; return 1; }
-    mkdir -p ~/trash
-    for file_path in "$@"; do
-        local resolved_path=$(readlink -f "$file_path")
-        local cleaned_filename=$(CLEAN_FILENAME "$(basename "$resolved_path")")
-        mv -v "$file_path" ~/trash/"$cleaned_filename" \
-            && touch ~/trash/"$cleaned_filename"
-    done
 }
 
 #  %% --- [cp] ---:
@@ -561,7 +550,7 @@ function CPTBP() {
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
     local file_path cleaned_filename
     for file_path in "$@"; do
-        cleaned_filename=$(CLEAN_FILENAME "$(basename "$file_path")")
+        cleaned_filename=$(CLEAN_FILENAME "$(basename "$(readlink -f "$file_path")")")
         cp -rv "$file_path" "$brain_parent_path/$cleaned_filename"
     done
 }
@@ -624,7 +613,6 @@ function UNTARGZ() {
 alias CD="cd ~/doc"
 alias CDD="cd ~/Downloads"
 alias CDS="cd ~/doc/scratch"
-alias CDT="cd ~/trash"
 alias CDC="cd ~/doc/config"
 alias CDCC="cd ~/doc/config/config"
 # get full path
@@ -632,7 +620,6 @@ alias FP='readlink -f' # this IS available on OS X by default
 # ls
 alias LL="ls -l --color=auto"
 alias LLA="ls -lA --color=auto"
-alias LLT="LLR ~/trash"
 alias LSR="ls -trc --color=auto | tr '\n' '\0' | xargs -0 printf \"'%s'    \" && echo"
 
 #  %% -------- [remote] ----------:
@@ -1733,17 +1720,47 @@ function TKS() {
 }
 
 # Tmux open defaults
-function TOD() {
+function TOP() {
     if [[ ${#TMUX_WINDOWS_SETUP[@]} -eq 0 ]]; then
-        echo "TOD: TMUX_WINDOWS_SETUP is empty" >&2
+        echo "TOP: TMUX_WINDOWS_SETUP is empty" >&2
         return 1
     fi
     TOBP "${TMUX_WINDOWS_SETUP[@]}"
 }
 
+function CLEAN_TMUX_WINDOWS_AI_SESSIONS() {
+    local brain_parent_path
+    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
+    local tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
+    local temp_file_path
+    temp_file_path=$(mktemp "$tmux_windows_ai_sessions_file.XXXXXX") || return 1
+    awk -F'\t' -v OFS='\t' '
+        /^#/ { output_items[++output_count] = "#" FS $0; next }
+        $2 ~ /^(kiro|claude)$/ && $3 != "" {
+            session_key = $2 FS $3
+            if (!(session_key in first_seen_at)) { first_seen_at[session_key] = $1; output_items[++output_count] = session_key }
+            window_name[session_key] = $4
+            window_position[session_key] = $5
+        }
+        END {
+            for (i = 1; i <= output_count; i++) {
+                output_item = output_items[i]
+                if (substr(output_item, 1, 2) == "#" FS) { print substr(output_item, 3); continue }
+                print first_seen_at[output_item], output_item, window_name[output_item], window_position[output_item]
+            }
+        }
+    ' "$tmux_windows_ai_sessions_file" > "$temp_file_path" || { rm -f "$temp_file_path"; return 1; }
+    local write_exit_code=0
+    cmp -s "$temp_file_path" "$tmux_windows_ai_sessions_file" \
+        || cat "$temp_file_path" > "$tmux_windows_ai_sessions_file" || write_exit_code=1
+    rm -f "$temp_file_path"
+    return $write_exit_code
+}
+
 function TOAI() {
     local brain_parent_path
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
+    CLEAN_TMUX_WINDOWS_AI_SESSIONS || return 1
     local -r MAX_SESSION_COUNT=15
     local -r BATTERY_SAVING_LAUNCHED_SESSION_COUNT=3
     # written by the kiro/claude Stop hooks (ai/record_tmux_window_ai_session.sh): one line each
@@ -1756,6 +1773,7 @@ function TOAI() {
     local -i line_number=0
     while IFS=$'\t' read -r recorded_at tool session_id window_name window_position; do
         (( ++line_number ))
+        [[ "$recorded_at" == \#* ]] && continue
         [[ "$tool" == (kiro|claude) && -n "$session_id" ]] || continue
         session_key="$tool/$session_id"
         (( ${+window_name_by_session_key[$session_key]} )) || session_keys+=("$session_key")
@@ -1916,12 +1934,11 @@ function TKAS() {
     tmux -L default kill-server
 }
 
-# tmux window layout append
-function TWSA() {
+function TMUX_WINDOWS_SETUP_PIN_BRAIN_PARENT() {
     local brain_parent_path
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
     if (( ${TMUX_WINDOWS_SETUP[(Ie)$brain_parent_path]} )); then
-        echo "TWSA: already present: $brain_parent_path" >&2
+        echo "TMUX_WINDOWS_SETUP_PIN_BRAIN_PARENT: already present: $brain_parent_path" >&2
         return 1
     fi
     local zshrc_file_path="$HOME/.zshrc"
@@ -1930,11 +1947,98 @@ function TWSA() {
     print -l -- "${TMUX_WINDOWS_SETUP[@]}"
 }
 
+function TMUX_WINDOWS_SETUP_UNPIN_BRAIN_PARENT() {
+    local brain_parent_path
+    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
+    local zshrc_file_path="$HOME/.zshrc"
+    local -a pin_lines=(
+        "TMUX_WINDOWS_SETUP+=(${brain_parent_path/#$HOME/~})"
+        "TMUX_WINDOWS_SETUP+=($brain_parent_path)"
+    )
+    local -a zshrc_lines=("${(@f)$(<"$zshrc_file_path")}")
+    local -a kept_lines
+    local zshrc_line
+    for zshrc_line in "${zshrc_lines[@]}"; do
+        (( ${pin_lines[(Ie)$zshrc_line]} )) || kept_lines+=("$zshrc_line")
+    done
+    if (( ${#kept_lines} == ${#zshrc_lines} )); then
+        echo "TMUX_WINDOWS_SETUP_UNPIN_BRAIN_PARENT: not pinned: $brain_parent_path" >&2
+        return 1
+    fi
+    local temp_file_path
+    temp_file_path=$(mktemp) || return 1
+    print -rl -- "${kept_lines[@]}" > "$temp_file_path" && cat "$temp_file_path" > "$zshrc_file_path"
+    local write_exit_code=$?
+    rm -f "$temp_file_path"
+    (( write_exit_code )) && return 1
+    TMUX_WINDOWS_SETUP=("${(@)TMUX_WINDOWS_SETUP:#$brain_parent_path}")
+    print -l -- "${TMUX_WINDOWS_SETUP[@]}"
+}
+
+function TMUX_WINDOWS_SETUP_TOGGLE_PIN_BRAIN_PARENT() {
+    local brain_parent_path
+    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
+    if (( ${TMUX_WINDOWS_SETUP[(Ie)$brain_parent_path]} )); then
+        TMUX_WINDOWS_SETUP_UNPIN_BRAIN_PARENT >/dev/null && echo "unpinned: $brain_parent_path"
+    else
+        TMUX_WINDOWS_SETUP_PIN_BRAIN_PARENT >/dev/null && echo "pinned: $brain_parent_path"
+    fi
+    TMUX_WINDOWS_SETUP_SORT_PINNED_BRAIN_PARENTS
+}
+
+function TMUX_WINDOWS_SETUP_SORT_PINNED_BRAIN_PARENTS() {
+    [[ -n "$TMUX_PANE" ]] || return 0
+    local zshrc_file_path="$HOME/.zshrc"
+    local -a zshrc_lines=("${(@f)$(<"$zshrc_file_path")}")
+    local -a pin_line_numbers pin_keys
+    local -A pin_line_by_key
+    local zshrc_line pin_key line_number=0
+    for zshrc_line in "${zshrc_lines[@]}"; do
+        (( ++line_number ))
+        [[ "$zshrc_line" == 'TMUX_WINDOWS_SETUP+=('*')' ]] || continue
+        pin_key="${${${zshrc_line#TMUX_WINDOWS_SETUP+=\(}%\)}/#\~/$HOME}"
+        pin_key="${pin_key:A}"
+        (( ${+pin_line_by_key[$pin_key]} )) && continue
+        pin_line_numbers+=($line_number)
+        pin_keys+=("$pin_key")
+        pin_line_by_key[$pin_key]="$zshrc_line"
+    done
+    (( ${#pin_keys} > 1 )) || return 0
+    local -A window_index_by_key
+    local window_index window_id pane_path brain_parent_path
+    for window_index window_id in $(tmux list-windows -t "$TMUX_PANE" -F '#{window_index} #{window_id}'); do
+        for pane_path in ${(f)"$(tmux list-panes -t "$window_id" -F '#{pane_current_path}')"}; do
+            brain_parent_path=$(cd "$pane_path" 2>/dev/null && FIND_BRAIN_PARENT_PATH 2>/dev/null) || continue
+            brain_parent_path="${brain_parent_path:A}"
+            (( ${+window_index_by_key[$brain_parent_path]} )) || window_index_by_key[$brain_parent_path]=$window_index
+            break
+        done
+    done
+    local -A pin_keys_by_group
+    local group_key="000000"
+    for pin_key in "${pin_keys[@]}"; do
+        (( ${+window_index_by_key[$pin_key]} )) && group_key=$(printf '%06d' $(( window_index_by_key[$pin_key] + 1 )))
+        pin_keys_by_group[$group_key]+="$pin_key"$'\n'
+    done
+    local -a sorted_pin_keys
+    for group_key in "${(@ko)pin_keys_by_group}"; do
+        sorted_pin_keys+=("${(@f)${pin_keys_by_group[$group_key]%$'\n'}}")
+    done
+    [[ "${(j:\n:)sorted_pin_keys}" == "${(j:\n:)pin_keys}" ]] && return 0
+    local pin_index
+    for pin_index in {1..${#pin_line_numbers}}; do
+        zshrc_lines[${pin_line_numbers[pin_index]}]="${pin_line_by_key[${sorted_pin_keys[pin_index]}]}"
+    done
+    local temp_file_path
+    temp_file_path=$(mktemp) || return 1
+    print -rl -- "${zshrc_lines[@]}" > "$temp_file_path" && cat "$temp_file_path" > "$zshrc_file_path"
+    local write_exit_code=$?
+    rm -f "$temp_file_path"
+    return $write_exit_code
+}
+
 alias TLV="tmux show-window-options"
-TMUX_WINDOWS_SETUP=(
-    ~/doc
-    ~/doc/config
-)
+typeset -ga TMUX_WINDOWS_SETUP=()
 
 #  %% -------- [AI] ----------:
 
@@ -2041,7 +2145,7 @@ export AI_TOOL=claude
 #  %% -------- [sleep management caff nocaff driving mode] ----------:
 
 function CAFF() {
-    local hours="${1:-16}"
+    local hours="${1:-6}"
     local seconds=$(( hours * 3600 ))
     if [[ "$OSTYPE" == "darwin"* ]]
     then

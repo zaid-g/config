@@ -1,3 +1,5 @@
+-- Instructions:
+-- - Personal mappings use m as prefix (e.g. mbl, mgd), never <leader>/Space, which is LazyVim's prefix and full of its own mappings.
 
 
 

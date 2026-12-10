@@ -29,7 +29,6 @@ mkdir -p ~/doc/scratch
 mkdir -p ~/app/
 mkdir -p ~/dat/
 mkdir -p ~/scratch/
-mkdir -p ~/trash/
 mkdir -p ~/empty/
 mkdir -p ~/pic/
 # default; platform sections below replace this with a symlink to the host's
@@ -231,6 +230,7 @@ echo "For treestyletabs config, load extension settings, preferences tab, expand
 echo "--- kiro ---"
 
 kiro-cli settings chat.disableWrap true
+kiro-cli settings chat.startFullscreen false
 kiro-cli settings cleanup.periodDays 54750
 
 chmod +x ~/doc/config/config/ai/*.sh ~/doc/config/config/ai/*/*.sh
