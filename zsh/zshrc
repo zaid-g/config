@@ -702,6 +702,19 @@ alias D='noglob D'
 
 #  %% -------- [find search grep] ----------:
 
+# USAGE (FD/FIND/FDT/FINDT/RG*/GREP*): patterns are REGEX, but zsh rewrites unquoted args before
+# the function sees them. For 99% of uses: single-quote the pattern and write regex.
+#   FD 'pack.*lock'    FD '\.md$'    RG 'foo|bar'    FDT md
+# Gotchas when unquoted:
+#   FD *.md        if cwd has matches, zsh swaps in 'README.md frontend-rollback.md'; FD uses the 1st -> silently wrong
+#   FD pack.*lock  if cwd has no matches -> "zsh: no matches found", FD never runs (? is a glob too)
+#   FD a{2,3}      brace expansion -> FD gets 'a2' 'a3'
+#   FD a|b         | pipes into a command named b
+#   FD \.md$       \ is stripped -> FD gets '.md$' (. = any char)
+#   FD "$x.md"     double quotes still expand $var and ! -> use single quotes
+# Regex, not glob: * repeats the previous char ('pack*ge' finds nothing); "anything" is .*; \. is a literal dot.
+# FD/FIND match anywhere in the path, case-insensitive, and use only the 1st arg; RG* take several patterns.
+
 # Invariant: each search tool enters this section through exactly one door — find via _FIND,
 # fd via _FD, rg via _RG (grep via GREP_CONTENTS_OF_FILE_PATHS_FROM_STDIN, fed by _FIND since
 # grep cannot traverse). The door applies the house rules: gitignore exclusions, hidden files
@@ -1557,22 +1570,20 @@ function PIP3(){
 }
 
 function PVENV(){
-    local current_working_directory=$(pwd)
-    local project_name="$(basename $(pwd))"
+    local project_name="${PWD:t}"
+    local full_venv_path="$HOME/.virtualenvs/.$project_name"
     deactivate
-    if [ -d ~/.virtualenvs/.$project_name ]; then
-        rm -rf ~/.virtualenvs/.$project_name
+    if [ -d "$full_venv_path" ]; then
+        rm -rf "$full_venv_path"
     fi
     mkdir -p .vim
-    mkdir -p ~/.virtualenvs
-    builtin cd ~/.virtualenvs
+    mkdir -p "$HOME/.virtualenvs"
     if [ "$#" -eq 0 ]; then
-        python3 -m venv ".$project_name"
+        python3 -m venv "$full_venv_path"
     else
-        $1 -m venv ".$project_name"
+        $1 -m venv "$full_venv_path"
     fi
-    . ./".$project_name"/bin/activate
-    builtin cd $current_working_directory
+    . "$full_venv_path/bin/activate"
     touch requirements.txt
     touch Dockerfile
     if ! [ -e .git ]; then

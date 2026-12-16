@@ -18,11 +18,27 @@ vim.opt.ignorecase = true
 vim.opt.smartcase = true
 vim.opt.updatetime = 200
 vim.opt.conceallevel = 0
+-- as of nvim 0.12.3 the default diffopt is
+-- internal,filler,closeoff,indent-heuristic,inline:char,linematch:40. remove+append rather
+-- than assigning the whole list so the other defaults keep tracking nvim (indent-heuristic
+-- and inline:char both became defaults on their own). if a later nvim drops inline:char or
+-- linematch:40 from the default, the remove is simply a no-op, not an error.
+-- inline:word highlights the whole changed word instead of scattered single characters,
+-- and merges gaps of <=5 non-word bytes so punctuation stops fragmenting one change.
+-- linematch:60 is what :help diffopt calls a reasonable setting (2-buffer hunks of 30
+-- lines each); at 40 a 50-line hunk stops being aligned and gets bulk-marked instead.
+vim.opt.diffopt:remove({ "inline:char", "linematch:40" })
+vim.opt.diffopt:append({ "inline:word", "linematch:60" })
 
 -- %% -------- [leader stuff] ----------:
 
 -- frees up m to use for my own mappings (don't override leader since lazyvim sets it)
 vim.keymap.set({ "n", "x" }, "mm", "m")
+
+-- clears the lowercase a-z marks in this buffer. global uppercase A-Z marks survive
+-- this, on purpose: they point into other files, so dropping them here would reach
+-- outside the buffer.
+vim.keymap.set("n", "mdm", "<Cmd>delmarks!<CR>", { desc = "Clear all marks in buffer" })
 
 -- frees up \ to use for my own mappings in insert mode
 vim.keymap.set("i", "\\\\", "\\")
