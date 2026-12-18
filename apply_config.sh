@@ -98,21 +98,7 @@ PREPEND_LINE_IF_NOT_EXISTS ~/.config/nvim/init.lua 'dofile(vim.fn.expand("~/doc/
 #  %% -------- [lazyvim] ----------:
 echo "--- lazyvim ---"
 
-LAZYVIM_SRC=~/doc/config/config/vi/nvim/lazyvim
-LAZYVIM_TARGET=~/.config/lazyvim
-
-if [[ ! -d "$LAZYVIM_TARGET" ]]; then
-    git clone https://github.com/LazyVim/starter "$LAZYVIM_TARGET"
-fi
-
-find "$LAZYVIM_SRC" -type f -name "*.lua" | while read -r file; do
-    rel_path="${file#$LAZYVIM_SRC/}"
-    target_file="$LAZYVIM_TARGET/$rel_path"
-    mkdir -p "$(dirname "$target_file")"
-    cp "$file" "$target_file"
-done
-
-PREPEND_LINE_IF_NOT_EXISTS "$LAZYVIM_TARGET/lua/config/keymaps.lua" 'dofile(vim.fn.expand("~/doc/config/config/vi/nvim/core.lua"))'
+PREPEND_LINE_IF_NOT_EXISTS ~/.config/lazyvim/init.lua 'dofile(vim.fn.expand("~/doc/config/config/vi/nvim/lazyvim/init.lua"))'
 
 # %% -------- [tmux] ----------:
 echo "--- tmux ---"

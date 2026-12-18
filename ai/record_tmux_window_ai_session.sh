@@ -1,9 +1,9 @@
 #!/bin/sh
 # Stop-hook helper for kiro and claude code: remembers which tmux window a
 # session runs in. Reads the hook's stdin JSON (session_id, cwd) and appends
-#   <datetime> <tool> <session_id> <window name> <window position>   (tab-separated)
+#   <datetime> <tool> <session_id> <window name> <window position> <cwd>   (tab-separated)
 # to <brain parent>/brain/ai/tmux_windows_ai_sessions.tsv, only when the window name
-# or position for that session changed. Latest line per session wins.
+# position or cwd for that session changed. Latest line per session wins.
 # Usage: record_tmux_window_ai_session.sh <kiro|claude> < hook_input.json
 tool="$1"
 [ -n "$TMUX_PANE" ] || exit 0
@@ -27,8 +27,8 @@ done
 
 tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
 last_window=$(awk -F'\t' -v tool="$tool" -v id="$session_id" \
-    '$1 !~ /^#/ && $2 == tool && $3 == id { last = $4 "\t" $5 } END { print last }' "$tmux_windows_ai_sessions_file")
-current_window=$(printf '%s\t%s' "$window_name" "$window_position")
+    '$1 !~ /^#/ && $2 == tool && $3 == id { last = $4 "\t" $5 "\t" $6 } END { print last }' "$tmux_windows_ai_sessions_file")
+current_window=$(printf '%s\t%s\t%s' "$window_name" "$window_position" "$cwd")
 [ "$last_window" = "$current_window" ] && exit 0
-printf '%s\t%s\t%s\t%s\t%s\n' "$(date +%Y_%m_%d-%H_%M_%S)" "$tool" "$session_id" "$window_name" "$window_position" \
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y_%m_%d-%H_%M_%S)" "$tool" "$session_id" "$window_name" "$window_position" "$cwd" \
     >> "$tmux_windows_ai_sessions_file"

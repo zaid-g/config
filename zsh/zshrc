@@ -1,13 +1,4 @@
-# Instructions:
-# - All variables declared inside functions must be local. WARN_CREATE_GLOBAL is set so will create noise for user if this instruction isn't followed.
-# - All function and alias names are uppercase to avoid conflicts with system/installed tools. Shorthand declarations e.g. `CDCC` are meant to be invoked by user using keyboard so they are very short so user is quick. Long form definitions are for internal use only (called by other methods).
-# - Each section `#  %% -------- [<section-name>] ----------:` contains configurations defined in the following order:
-#     - long form function definitions
-#     - shorthand function definitions.
-#     - exports/settings 
-#     - aliases 
-# - Variable names and internal functions/aliases must be verbose and precise — named for exactly what they hold, not abbreviated. e.g. `file_count` not `n`, `downloads_file_path` not `source`, `prefix_to_add_to_file_name` not `prefix`.
-# - Indent needs to be at 4 spaces (never 2)
+# Rules for changing this file are in README.md at the repo root.
 
 
 
@@ -23,13 +14,13 @@ export BATTERY_SAVING=false
 # %% -------- [project creation and management brain parent] ----------:
 
 function FIND_BRAIN_PARENT_PATH() {
-    local folder_path="$PWD"
+    local folder_path="${1:-$PWD}"
     while [[ "$folder_path" != "/" ]]; do
         if [[ -d "$folder_path/brain" ]]; then
             echo "$folder_path"
             return 0
         fi
-        folder_path="$(dirname "$folder_path")"
+        folder_path="${folder_path:h}"
     done
     echo "No 'brain' directory found searching up to filesystem root" >&2
     return 1
@@ -1027,9 +1018,9 @@ function VB() {
         **/scratch.txt
         **/tmux_windows_ai_sessions.tsv
         **/brag.txt
-        **/pane_0.txt
-        **/pane_1.txt
-        **/pane_2.txt
+        **/pane_ai.txt
+        **/pane_vi.txt
+        **/pane_terminal.txt
     )
     if [[ -f "$brain_parent_path/brain/command_history.txt" ]]; then
         file_paths+=(command_history.txt)
@@ -1604,8 +1595,8 @@ alias PC="pre-commit run -a"
 
 function SEND_TMUX_PANES_SETUP_KEYS_TO_PANE() {
     local pane_id="$1"
-    local pane_index=$(tmux display-message -p -t "$pane_id" '#{pane_index}')
-    local tmux_panes_setup_file_path="brain/tmux_panes_setup/pane_$pane_index.txt"
+    local pane_role="$2"
+    local tmux_panes_setup_file_path="brain/tmux_panes_setup/pane_$pane_role.txt"
     [[ -f "$tmux_panes_setup_file_path" ]] || return 0
     setopt localoptions extended_glob
     local tmux_panes_setup_line
@@ -1696,253 +1687,46 @@ function TMUX_RENAME_WINDOW_USING_ITS_AUTO_NAMING_MODE() {
     tmux rename-window -t "$TMUX_PANE" "$window_name"
 }
 
-function TAS() {
-    if [[ -n "$1" ]]; then
-        tmux attach-session -t "$1"
-        return
-    fi
-    local tmux_session_count=$(tmux list-sessions 2>/dev/null | wc -l | tr -d ' ')
-    if [[ "$tmux_session_count" -eq 1 ]]; then
-        tmux attach-session
-    elif [[ "$tmux_session_count" -gt 1 ]]; then
-        echo "Specify session:"
-        tmux list-sessions
-        return 1
-    else
-        echo "No tmux sessions"
-    fi
-}
-
-function TKS() {
-    if [[ -n "$1" ]]; then
-        tmux kill-session -t "$1"
-        return
-    fi
-    local tmux_session_count=$(tmux list-sessions 2>/dev/null | wc -l | tr -d ' ')
-    if [[ "$tmux_session_count" -eq 1 ]]; then
-        tmux kill-session
-    elif [[ "$tmux_session_count" -gt 1 ]]; then
-        echo "Specify session:"
-        tmux list-sessions
-        return 1
-    else
-        echo "No tmux sessions"
-    fi
-}
-
-# Tmux open defaults
-function TOP() {
-    if [[ ${#TMUX_WINDOWS_SETUP[@]} -eq 0 ]]; then
-        echo "TOP: TMUX_WINDOWS_SETUP is empty" >&2
-        return 1
-    fi
-    TOBP "${TMUX_WINDOWS_SETUP[@]}"
-}
-
+# keeps one line per session (its latest) at the position of that latest line, plus # comment lines
 function CLEAN_TMUX_WINDOWS_AI_SESSIONS() {
     local brain_parent_path
     brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
     local tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
     local temp_file_path
     temp_file_path=$(mktemp "$tmux_windows_ai_sessions_file.XXXXXX") || return 1
-    awk -F'\t' -v OFS='\t' '
-        /^#/ { output_items[++output_count] = "#" FS $0; next }
-        $2 ~ /^(kiro|claude)$/ && $3 != "" {
-            session_key = $2 FS $3
-            if (!(session_key in first_seen_at)) { first_seen_at[session_key] = $1; output_items[++output_count] = session_key }
-            window_name[session_key] = $4
-            window_position[session_key] = $5
+    awk -F'\t' '
+        FNR == NR {
+            if ($1 !~ /^#/ && $2 ~ /^(kiro|claude)$/ && $3 != "") last_line_number[$2 FS $3] = FNR
+            next
         }
-        END {
-            for (i = 1; i <= output_count; i++) {
-                output_item = output_items[i]
-                if (substr(output_item, 1, 2) == "#" FS) { print substr(output_item, 3); continue }
-                print first_seen_at[output_item], output_item, window_name[output_item], window_position[output_item]
-            }
-        }
-    ' "$tmux_windows_ai_sessions_file" > "$temp_file_path" || { rm -f "$temp_file_path"; return 1; }
-    local write_exit_code=0
-    cmp -s "$temp_file_path" "$tmux_windows_ai_sessions_file" \
-        || cat "$temp_file_path" > "$tmux_windows_ai_sessions_file" || write_exit_code=1
-    rm -f "$temp_file_path"
-    return $write_exit_code
+        /^#/ { print; next }
+        $2 ~ /^(kiro|claude)$/ && $3 != "" && last_line_number[$2 FS $3] == FNR { print }
+    ' "$tmux_windows_ai_sessions_file" "$tmux_windows_ai_sessions_file" > "$temp_file_path" \
+        || { rm -f "$temp_file_path"; return 1; }
+    if cmp -s "$temp_file_path" "$tmux_windows_ai_sessions_file"; then
+        rm -f "$temp_file_path"
+    else
+        mv "$temp_file_path" "$tmux_windows_ai_sessions_file"
+    fi
 }
 
-function TOAI() {
-    local brain_parent_path
-    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
-    CLEAN_TMUX_WINDOWS_AI_SESSIONS || return 1
-    local -r MAX_SESSION_COUNT=15
-    local -r BATTERY_SAVING_LAUNCHED_SESSION_COUNT=3
-    # written by the kiro/claude Stop hooks (ai/record_tmux_window_ai_session.sh): one line each
-    # time a session's tmux window name or position changes. A session's first line is written at
-    # its first reply (so file order is creation order); its last line has its current window
-    local tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
-    local -a session_keys
-    local -A window_name_by_session_key window_position_by_session_key last_line_number_by_session_key
-    local recorded_at tool session_id window_name window_position session_key
-    local -i line_number=0
-    while IFS=$'\t' read -r recorded_at tool session_id window_name window_position; do
-        (( ++line_number ))
-        [[ "$recorded_at" == \#* ]] && continue
-        [[ "$tool" == (kiro|claude) && -n "$session_id" ]] || continue
-        session_key="$tool/$session_id"
-        (( ${+window_name_by_session_key[$session_key]} )) || session_keys+=("$session_key")
-        window_name_by_session_key[$session_key]="$window_name"
-        window_position_by_session_key[$session_key]="$window_position"
-        last_line_number_by_session_key[$session_key]=$line_number
-    done < "$tmux_windows_ai_sessions_file"
-    # no recorded sessions yet: start a new one here
-    (( ${#session_keys} == 0 )) && { AI; return; }
-    # the newest MAX_SESSION_COUNT sessions by creation
-    (( ${#session_keys} > MAX_SESSION_COUNT )) && session_keys=("${(@)session_keys[-$MAX_SESSION_COUNT,-1]}")
-    # lay windows out by last recorded position. On a tie the more recently recorded one goes
-    # first: it was most likely inserted there and pushed the other along
-    local -a sortable_session_keys
-    for session_key in "${session_keys[@]}"; do
-        sortable_session_keys+=("$(printf '%06d%06d' "${window_position_by_session_key[$session_key]}" \
-            $(( 999999 - last_line_number_by_session_key[$session_key] )))/$session_key")
-    done
-    session_keys=("${(@)${(@o)sortable_session_keys}#*/}")
-    # the first takes the current window, the rest open after it in order. All start right away,
-    # except with BATTERY_SAVING=true only the first few do; the rest just get their command typed
-    local launched_session_count=${#session_keys}
-    [[ "$BATTERY_SAVING" == "true" ]] && launched_session_count=$BATTERY_SAVING_LAUNCHED_SESSION_COUNT
-    local current_window_id=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
-    local previous_window_id="$current_window_id"
-    local session_index window_id launch_command
-    for session_index in {1..${#session_keys}}; do
-        session_key="${session_keys[$session_index]}"
-        tool="${session_key%%/*}"
-        session_id="${session_key#*/}"
-        window_name="${window_name_by_session_key[$session_key]}"
-        if (( session_index == 1 )); then
-            window_id="$current_window_id"
-            tmux rename-window -t "$window_id" "$window_name"
-        else
-            case "$tool" in
-                kiro)   launch_command="KK --resume-id '$session_id'" ;;
-                claude) launch_command="CC -r '$session_id'" ;;
-            esac
-            window_id=$(tmux new-window -d -a -t "$previous_window_id" -P -F '#{window_id}' \
-                -c "$brain_parent_path" -n "$window_name")
-            if (( session_index <= launched_session_count )); then
-                tmux send-keys -t "$window_id" "$launch_command" Enter
-            else
-                tmux send-keys -t "$window_id" "$launch_command"
-            fi
-        fi
-        tmux set-window-option -t "$window_id" @WINDOW_AUTO_NAMING_MODE locked
-        previous_window_id="$window_id"
-    done
-    session_key="${session_keys[1]}"
-    session_id="${session_key#*/}"
-    case "${session_key%%/*}" in
-        kiro)   KK --resume-id "$session_id" ;;
-        claude) CC -r "$session_id" ;;
+function FIND_AI_SESSION_FILE_PATH() {
+    local tool="$1" session_id="$2"
+    local -a session_file_paths
+    case "$tool" in
+        kiro)   session_file_paths=(~/.kiro/sessions/*/"$session_id"/session.json(N)) ;;
+        claude) session_file_paths=(~/.claude/projects/*/"$session_id".jsonl(N)) ;;
     esac
+    (( ${#session_file_paths} )) || return 1
+    print -r -- "${session_file_paths[1]}"
 }
 
-# tmux open brain parent
-function TOBP() {
-    local current_window_pane_count=$(tmux display-message -p -t "$TMUX_PANE" '#{window_panes}')
-    if [[ "$current_window_pane_count" -ne 1 ]]; then
-        echo "TOBP: window has $current_window_pane_count panes, expected 1" >&2
-        return 1
-    fi
-    if [[ $# -eq 0 ]]; then
-        CDBP || return 1
-        date +%Y_%m_%d-%H_%M_%S > brain/.last_opened
-        SET_TMUX_WINDOW_AUTO_NAMING_MODE locked
-        local left_pane_id="$TMUX_PANE"
-        local right_top_pane_id=$(tmux split-window -h -t "$left_pane_id" -P -F '#{pane_id}')
-        local right_bottom_pane_id=$(tmux split-window -v -t "$right_top_pane_id" -P -F '#{pane_id}')
-        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$left_pane_id"
-        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$right_top_pane_id"
-        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$right_bottom_pane_id"
-        tmux select-pane -t "$right_top_pane_id"
-    else
-        local remaining_brain_parent_paths=("${@[2,-1]}")
-        local brain_parent_path
-        for brain_parent_path in "${(Oa)remaining_brain_parent_paths[@]}"; do
-            local pane_id=$(tmux new-window -a -d -c "$brain_parent_path" -P -F '#{pane_id}')
-            tmux send-keys -t "$pane_id" 'TOBP' Enter
-        done
-        cd "$1" || return 1
-        TOBP
-    fi
-}
-
-# tmux create and open brain parent
-function TCOBP() {
-    local target_pane_id
-    target_pane_id=$(tmux new-window -a -c "$PWD" -P -F '#{pane_id}')
-    tmux send-keys -t "$target_pane_id" "MKBP $*" Enter
-    tmux send-keys -t "$target_pane_id" "TOBP" Enter
-}
-
-function TCOBPS() {
-    local target_pane_id
-    target_pane_id=$(tmux new-window -c ~/doc/scratch -P -F '#{pane_id}')
-    tmux send-keys -t "$target_pane_id" "MKBP $*" Enter
-    tmux send-keys -t "$target_pane_id" "TOBP" Enter
-}
-
-function TO3() {
-    local target_pane_id="$TMUX_PANE"
-    tmux split-window -h -t "$target_pane_id"
-    tmux split-window -v -t "$target_pane_id"
-    tmux select-pane -t "$target_pane_id"
-}
-
-function T() {
-    # T inside tmux starts a nested server, whose windows get named from $PWD basename
-    local window_auto_naming_mode=brain_parent
-    [[ -n "$TMUX" ]] && window_auto_naming_mode=pwd
-    local window_name=$(COMPUTE_TMUX_WINDOW_NAME "$window_auto_naming_mode")
-    local -a window_name_args=()
-    [[ -n "$window_name" ]] && window_name_args=(-n "$window_name")
-    if [[ -n "$TMUX" ]]; then
-        local tmux_socket_folder_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
-        local nested_tmux_server_socket_name
-        # short on purpose: under proot, longer socket paths get hidden from the socket dir and TLS/prefix+r miss them
-        while true; do
-            nested_tmux_server_socket_name="n_$(printf '%04d' $(( RANDOM % 10000 )))"
-            [[ -e "$tmux_socket_folder_path/$nested_tmux_server_socket_name" ]] || break
-        done
-        TMUX= tmux -L "$nested_tmux_server_socket_name" new-session "${window_name_args[@]}" "$@" \; set destroy-unattached on \; set -wg @WINDOW_AUTO_NAMING_MODE "$window_auto_naming_mode"
-    elif [[ $# -eq 0 ]]; then
-        tmux new-session "${window_name_args[@]}"
-    else
-        # args are an arbitrary tmux subcommand (attach, ls, ...) — nothing to name
-        tmux "$@"
-    fi
-}
-
-# -L default is explicit because bare tmux commands run from inside a nested pane would
-# resolve to that pane's nested server via $TMUX
-function TLS() {
-    echo "default:"
-    tmux -L default ls 2>/dev/null || echo "  (no server)"
-    local nested_tmux_server_socket_file_path server_listing
-    for nested_tmux_server_socket_file_path in $(FIND_NESTED_TMUX_SERVER_SOCKET_FILE_PATHS); do
-        if server_listing=$(tmux -L "${nested_tmux_server_socket_file_path:t}" ls 2>/dev/null); then
-            echo "${nested_tmux_server_socket_file_path:t}:"
-            echo "$server_listing"
-        else
-            # dead server leaves its socket file behind — clean it up silently
-            rm -f "$nested_tmux_server_socket_file_path"
-        fi
-    done
-}
-
-function TKAS() {
-    local nested_tmux_server_socket_file_path
-    for nested_tmux_server_socket_file_path in $(FIND_NESTED_TMUX_SERVER_SOCKET_FILE_PATHS); do
-        tmux -L "${nested_tmux_server_socket_file_path:t}" kill-server 2>/dev/null
-        rm -f "$nested_tmux_server_socket_file_path"
-    done
-    tmux -L default kill-server
+function BUILD_AI_SESSION_RESUME_COMMAND() {
+    local tool="$1" session_id="$2"
+    case "$tool" in
+        kiro)   print -r -- "KK --resume-id '$session_id'" ;;
+        claude) print -r -- "CC -r '$session_id'" ;;
+    esac
 }
 
 function TMUX_WINDOWS_SETUP_PIN_BRAIN_PARENT() {
@@ -2015,15 +1799,16 @@ function TMUX_WINDOWS_SETUP_SORT_PINNED_BRAIN_PARENTS() {
         pin_line_by_key[$pin_key]="$zshrc_line"
     done
     (( ${#pin_keys} > 1 )) || return 0
-    local -A window_index_by_key
-    local window_index window_id pane_path brain_parent_path
-    for window_index window_id in $(tmux list-windows -t "$TMUX_PANE" -F '#{window_index} #{window_id}'); do
-        for pane_path in ${(f)"$(tmux list-panes -t "$window_id" -F '#{pane_current_path}')"}; do
-            brain_parent_path=$(cd "$pane_path" 2>/dev/null && FIND_BRAIN_PARENT_PATH 2>/dev/null) || continue
-            brain_parent_path="${brain_parent_path:A}"
-            (( ${+window_index_by_key[$brain_parent_path]} )) || window_index_by_key[$brain_parent_path]=$window_index
-            break
-        done
+    local -A window_index_by_key resolved_window_indexes
+    local pane_line window_index pane_path brain_parent_path
+    for pane_line in ${(f)"$(tmux list-panes -s -t "$TMUX_PANE" -F '#{window_index} #{pane_current_path}')"}; do
+        window_index="${pane_line%% *}"
+        pane_path="${pane_line#* }"
+        (( ${+resolved_window_indexes[$window_index]} )) && continue
+        brain_parent_path=$(FIND_BRAIN_PARENT_PATH "$pane_path" 2>/dev/null) || continue
+        brain_parent_path="${brain_parent_path:A}"
+        resolved_window_indexes[$window_index]=1
+        (( ${+window_index_by_key[$brain_parent_path]} )) || window_index_by_key[$brain_parent_path]=$window_index
     done
     local -A pin_keys_by_group
     local group_key="000000"
@@ -2048,8 +1833,282 @@ function TMUX_WINDOWS_SETUP_SORT_PINNED_BRAIN_PARENTS() {
     return $write_exit_code
 }
 
-alias TLV="tmux show-window-options"
+function RESOURCE_TMUX_CONFIG_IN_ALL_SERVERS() {
+    local tmux_socket_folder_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+    local -i resourced_count=0 failed_count=0 dead_count=0
+    local socket_path
+    for socket_path in "$tmux_socket_folder_path"/*(N=); do
+        if ! tmux -S "$socket_path" list-sessions >/dev/null 2>&1; then
+            (( ++dead_count ))
+            continue
+        fi
+        if tmux -S "$socket_path" source-file ~/.tmux.conf; then
+            (( ++resourced_count ))
+        else
+            (( ++failed_count ))
+        fi
+    done
+    local message="tmux config re-sourced in $resourced_count server(s)"
+    (( failed_count )) && message+=", $failed_count FAILED (config error shown above)"
+    (( dead_count )) && message+=", $dead_count dead socket(s) skipped"
+    tmux display-message "$message"
+}
+
+function BUILD_TMUX_PANE_IDENTIFIER() {
+    local -a pane_details=("${(@ps:\t:)$(tmux display-message -p -t "$TMUX_PANE" '#{socket_path}	#{pane_current_command}	#{pane_current_path}')}")
+    print -r -- "tmux pane $TMUX_PANE on server ${pane_details[1]} (running ${pane_details[2]} in ${pane_details[3]/#$HOME/~})"
+}
+
+function COPY_TMUX_PANE_IDENTIFIER_TO_CLIPBOARD() {
+    local pane_identifier=$(BUILD_TMUX_PANE_IDENTIFIER)
+    print -rn -- "$pane_identifier" | tmux load-buffer -w - 2>/dev/null \
+        || print -rn -- "$pane_identifier" | tmux load-buffer -
+    if (( $+commands[termux-clipboard-set] )); then
+        print -rn -- "$pane_identifier" | termux-clipboard-set
+    elif (( $+commands[pbcopy] )); then
+        print -rn -- "$pane_identifier" | pbcopy
+    elif (( $+commands[clip.exe] )); then
+        print -rn -- "$pane_identifier" | clip.exe
+    elif (( $+commands[wl-copy] )); then
+        print -rn -- "$pane_identifier" | wl-copy
+    elif (( $+commands[xclip] )); then
+        print -rn -- "$pane_identifier" | xclip -selection clipboard
+    elif (( $+commands[xsel] )); then
+        print -rn -- "$pane_identifier" | xsel --clipboard --input
+    fi
+    tmux display-message "copied identifier of pane $TMUX_PANE"
+}
+
+function SHOW_TMUX_PANE_IDENTIFIER_IN_POPUP() {
+    local popup_file_path
+    popup_file_path=$(mktemp /tmp/tmux_pane_identifier.XXXXXX) || return 1
+    BUILD_TMUX_PANE_IDENTIFIER > "$popup_file_path"
+    tmux display-popup -w 90% -h 30% -E \
+        "cat '$popup_file_path'; rm -f '$popup_file_path'; printf '\n[Enter to close] '; read -r _"
+}
+
+function TAS() {
+    if [[ -n "$1" ]]; then
+        tmux attach-session -t "$1"
+        return
+    fi
+    local tmux_session_count=$(tmux list-sessions 2>/dev/null | wc -l | tr -d ' ')
+    if [[ "$tmux_session_count" -eq 1 ]]; then
+        tmux attach-session
+    elif [[ "$tmux_session_count" -gt 1 ]]; then
+        echo "Specify session:"
+        tmux list-sessions
+        return 1
+    else
+        echo "No tmux sessions"
+    fi
+}
+
+function TKS() {
+    if [[ -n "$1" ]]; then
+        tmux kill-session -t "$1"
+        return
+    fi
+    local tmux_session_count=$(tmux list-sessions 2>/dev/null | wc -l | tr -d ' ')
+    if [[ "$tmux_session_count" -eq 1 ]]; then
+        tmux kill-session
+    elif [[ "$tmux_session_count" -gt 1 ]]; then
+        echo "Specify session:"
+        tmux list-sessions
+        return 1
+    else
+        echo "No tmux sessions"
+    fi
+}
+
+# Tmux open defaults
+function TOP() {
+    if [[ ${#TMUX_WINDOWS_SETUP[@]} -eq 0 ]]; then
+        echo "TOP: TMUX_WINDOWS_SETUP is empty" >&2
+        return 1
+    fi
+    TOBP "${TMUX_WINDOWS_SETUP[@]}"
+}
+
+function TOAI() {
+    [[ -n "$TMUX_PANE" ]] || { echo "TOAI: not inside tmux" >&2; return 1; }
+    local brain_parent_path
+    brain_parent_path=$(FIND_BRAIN_PARENT_PATH) || return 1
+    CLEAN_TMUX_WINDOWS_AI_SESSIONS || return 1
+    local -r MAX_SESSION_COUNT=15
+    local -r BATTERY_SAVING_LAUNCHED_SESSION_COUNT=3
+    # written by the kiro/claude Stop hooks (ai/record_tmux_window_ai_session.sh) and cleaned above
+    # to one line per session: the latest, so a later line was recorded more recently
+    local tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
+    zmodload -F zsh/stat b:zstat
+    local -a sortable_session_keys
+    local -A window_name_by_session_key window_position_by_session_key cwd_by_session_key line_number_by_session_key
+    local recorded_at tool session_id window_name window_position cwd session_key session_file_path
+    local -a session_file_mtime
+    local -i line_number=0
+    while IFS=$'\t' read -r recorded_at tool session_id window_name window_position cwd; do
+        (( ++line_number ))
+        [[ "$recorded_at" == \#* ]] && continue
+        session_file_path=$(FIND_AI_SESSION_FILE_PATH "$tool" "$session_id") || continue
+        zstat -A session_file_mtime +mtime "$session_file_path"
+        session_key="$tool/$session_id"
+        window_name_by_session_key[$session_key]="$window_name"
+        window_position_by_session_key[$session_key]="$window_position"
+        cwd_by_session_key[$session_key]="$cwd"
+        line_number_by_session_key[$session_key]=$line_number
+        sortable_session_keys+=("$(printf '%012d' "${session_file_mtime[1]}")/$session_key")
+    done < "$tmux_windows_ai_sessions_file"
+    # no restorable sessions: start a new one here
+    (( ${#sortable_session_keys} == 0 )) && { AI; return; }
+    # the MAX_SESSION_COUNT most recently used sessions
+    local -a session_keys=("${(@)${(@On)sortable_session_keys}#*/}")
+    session_keys=("${(@)session_keys[1,$MAX_SESSION_COUNT]}")
+    # lay windows out by last recorded position. On a tie the more recently recorded one goes
+    # first: it was most likely inserted there and pushed the other along
+    sortable_session_keys=()
+    for session_key in "${session_keys[@]}"; do
+        sortable_session_keys+=("$(printf '%06d%06d' "${window_position_by_session_key[$session_key]}" \
+            $(( 999999 - line_number_by_session_key[$session_key] )))/$session_key")
+    done
+    session_keys=("${(@)${(@o)sortable_session_keys}#*/}")
+    # the first takes the current window, the rest open after it in order. All start right away,
+    # except with BATTERY_SAVING=true only the first few do; the rest just get their command typed
+    local launched_session_count=${#session_keys}
+    [[ "$BATTERY_SAVING" == "true" ]] && launched_session_count=$BATTERY_SAVING_LAUNCHED_SESSION_COUNT
+    local current_window_id=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
+    local previous_window_id="$current_window_id"
+    local session_index window_id resume_command first_resume_command first_cwd
+    for session_index in {1..${#session_keys}}; do
+        session_key="${session_keys[$session_index]}"
+        window_name="${window_name_by_session_key[$session_key]}"
+        cwd="${cwd_by_session_key[$session_key]}"
+        resume_command=$(BUILD_AI_SESSION_RESUME_COMMAND "${session_key%%/*}" "${session_key#*/}")
+        if (( session_index == 1 )); then
+            window_id="$current_window_id"
+            tmux rename-window -t "$window_id" "$window_name"
+            first_resume_command="$resume_command"
+            first_cwd="$cwd"
+        else
+            window_id=$(tmux new-window -d -a -t "$previous_window_id" -P -F '#{window_id}' \
+                -c "$cwd" -n "$window_name")
+            if (( session_index <= launched_session_count )); then
+                tmux send-keys -t "$window_id" "$resume_command" Enter
+            else
+                tmux send-keys -t "$window_id" "$resume_command"
+            fi
+        fi
+        tmux set-window-option -t "$window_id" @WINDOW_AUTO_NAMING_MODE locked
+        previous_window_id="$window_id"
+    done
+    cd "$first_cwd" || return 1
+    eval "$first_resume_command"
+}
+
+# tmux open brain parent
+function TOBP() {
+    local current_window_pane_count=$(tmux display-message -p -t "$TMUX_PANE" '#{window_panes}')
+    if [[ "$current_window_pane_count" -ne 1 ]]; then
+        echo "TOBP: window has $current_window_pane_count panes, expected 1" >&2
+        return 1
+    fi
+    if [[ $# -eq 0 ]]; then
+        CDBP || return 1
+        date +%Y_%m_%d-%H_%M_%S > brain/.last_opened
+        SET_TMUX_WINDOW_AUTO_NAMING_MODE locked
+        local vi_pane_id="$TMUX_PANE"
+        local ai_pane_id=$(tmux split-window -h -t "$vi_pane_id" -P -F '#{pane_id}')
+        local terminal_pane_id=$(tmux split-window -v -t "$vi_pane_id" -P -F '#{pane_id}')
+        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$vi_pane_id" vi
+        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$terminal_pane_id" terminal
+        SEND_TMUX_PANES_SETUP_KEYS_TO_PANE "$ai_pane_id" ai
+        tmux select-pane -t "$vi_pane_id"
+    else
+        local remaining_brain_parent_paths=("${@[2,-1]}")
+        local brain_parent_path
+        for brain_parent_path in "${(Oa)remaining_brain_parent_paths[@]}"; do
+            local pane_id=$(tmux new-window -a -d -c "$brain_parent_path" -P -F '#{pane_id}')
+            tmux send-keys -t "$pane_id" 'TOBP' Enter
+        done
+        cd "$1" || return 1
+        TOBP
+    fi
+}
+
+# tmux create and open brain parent
+function TCOBP() {
+    local target_pane_id
+    target_pane_id=$(tmux new-window -a -c "$PWD" -P -F '#{pane_id}')
+    tmux send-keys -t "$target_pane_id" "MKBP $*" Enter
+    tmux send-keys -t "$target_pane_id" "TOBP" Enter
+}
+
+function TCOBPS() {
+    local target_pane_id
+    target_pane_id=$(tmux new-window -c ~/doc/scratch -P -F '#{pane_id}')
+    tmux send-keys -t "$target_pane_id" "MKBP $*" Enter
+    tmux send-keys -t "$target_pane_id" "TOBP" Enter
+}
+
+function TO3() {
+    local target_pane_id="$TMUX_PANE"
+    tmux split-window -h -t "$target_pane_id"
+    tmux split-window -v -t "$target_pane_id"
+    tmux select-pane -t "$target_pane_id"
+}
+
+function T() {
+    # T inside tmux starts a nested server, whose windows get named from $PWD basename
+    local window_auto_naming_mode=brain_parent
+    [[ -n "$TMUX" ]] && window_auto_naming_mode=pwd
+    local window_name=$(COMPUTE_TMUX_WINDOW_NAME "$window_auto_naming_mode")
+    local -a window_name_args=()
+    [[ -n "$window_name" ]] && window_name_args=(-n "$window_name")
+    if [[ -n "$TMUX" ]]; then
+        local tmux_socket_folder_path="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+        local nested_tmux_server_socket_name
+        # short on purpose: under proot, longer socket paths get hidden from the socket dir and TLS/prefix+r miss them
+        while true; do
+            printf -v nested_tmux_server_socket_name 'n_%04d' $(( RANDOM % 10000 ))
+            [[ -e "$tmux_socket_folder_path/$nested_tmux_server_socket_name" ]] || break
+        done
+        TMUX= tmux -L "$nested_tmux_server_socket_name" new-session "${window_name_args[@]}" "$@" \; set destroy-unattached on \; set -wg @WINDOW_AUTO_NAMING_MODE "$window_auto_naming_mode"
+    elif [[ $# -eq 0 ]]; then
+        tmux new-session "${window_name_args[@]}"
+    else
+        # args are an arbitrary tmux subcommand (attach, ls, ...) — nothing to name
+        tmux "$@"
+    fi
+}
+
+# -L default is explicit because bare tmux commands run from inside a nested pane would
+# resolve to that pane's nested server via $TMUX
+function TLS() {
+    echo "default:"
+    tmux -L default ls 2>/dev/null || echo "  (no server)"
+    local nested_tmux_server_socket_file_path server_listing
+    for nested_tmux_server_socket_file_path in $(FIND_NESTED_TMUX_SERVER_SOCKET_FILE_PATHS); do
+        if server_listing=$(tmux -L "${nested_tmux_server_socket_file_path:t}" ls 2>/dev/null); then
+            echo "${nested_tmux_server_socket_file_path:t}:"
+            echo "$server_listing"
+        else
+            # dead server leaves its socket file behind — clean it up silently
+            rm -f "$nested_tmux_server_socket_file_path"
+        fi
+    done
+}
+
+function TKAS() {
+    local nested_tmux_server_socket_file_path
+    for nested_tmux_server_socket_file_path in $(FIND_NESTED_TMUX_SERVER_SOCKET_FILE_PATHS); do
+        tmux -L "${nested_tmux_server_socket_file_path:t}" kill-server 2>/dev/null
+        rm -f "$nested_tmux_server_socket_file_path"
+    done
+    tmux -L default kill-server
+}
+
 typeset -ga TMUX_WINDOWS_SETUP=()
+
+alias TLV="tmux show-window-options"
 
 #  %% -------- [AI] ----------:
 

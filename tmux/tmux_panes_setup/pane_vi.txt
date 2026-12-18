@@ -1,0 +1,6 @@
+# don't include commands that call tmux input prompt, it didn't work (e.g. C-g ,)
+'T' Enter
+'VB' Enter
+# C-g 1
+# 'CDCC' Enter
+# 'V zsh/zshrc tmux/tmux.conf' Enter

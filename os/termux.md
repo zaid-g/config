@@ -219,8 +219,8 @@ ln -sf /data/data/com.termux/files/usr/bin/termux-* ~/.local/termux-bin/
 Re-run that `ln` after installing new termux packages on the Termux side, e.g.
 `pkg install termux-api` for `termux-clipboard-set`. Keeping `termux-*` on PATH matters:
 `apply_config.sh` detects Termux via `command -v termux-setup-storage`, and
-`tmux/get_tmux_pane_identifier.sh` copies to the Android clipboard via
-`termux-clipboard-set`. Aliases would not work, because scripts don't see them.
+`COPY_TMUX_PANE_IDENTIFIER_TO_CLIPBOARD` (zshrc, `prefix Q`) copies to the Android clipboard via
+`termux-clipboard-set`. Aliases would not work, because `zsh -c` from tmux doesn't expand them.
 
 Then install Debian-side versions of whatever was falling back (`sudo` needs a password
 here, so brew is the no-root route):
