@@ -2223,8 +2223,7 @@ function KK() {
 
 # codex
 function CX() {
-    # --dangerously-bypass-hook-trust runs ai/codex/hooks.json without re-trusting it after each edit
-    codex --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust "$@"
+    codex --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust --no-alt-screen "$@"
 }
 
 function AI() {
