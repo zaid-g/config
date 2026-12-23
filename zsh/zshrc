@@ -1696,11 +1696,11 @@ function CLEAN_TMUX_WINDOWS_AI_SESSIONS() {
     temp_file_path=$(mktemp "$tmux_windows_ai_sessions_file.XXXXXX") || return 1
     awk -F'\t' '
         FNR == NR {
-            if ($1 !~ /^#/ && $2 ~ /^(kiro|claude)$/ && $3 != "") last_line_number[$2 FS $3] = FNR
+            if ($1 !~ /^#/ && $2 ~ /^(kiro|claude|codex)$/ && $3 != "") last_line_number[$2 FS $3] = FNR
             next
         }
         /^#/ { print; next }
-        $2 ~ /^(kiro|claude)$/ && $3 != "" && last_line_number[$2 FS $3] == FNR { print }
+        $2 ~ /^(kiro|claude|codex)$/ && $3 != "" && last_line_number[$2 FS $3] == FNR { print }
     ' "$tmux_windows_ai_sessions_file" "$tmux_windows_ai_sessions_file" > "$temp_file_path" \
         || { rm -f "$temp_file_path"; return 1; }
     if cmp -s "$temp_file_path" "$tmux_windows_ai_sessions_file"; then
@@ -1716,6 +1716,7 @@ function FIND_AI_SESSION_FILE_PATH() {
     case "$tool" in
         kiro)   session_file_paths=(~/.kiro/sessions/*/"$session_id"/session.json(N)) ;;
         claude) session_file_paths=(~/.claude/projects/*/"$session_id".jsonl(N)) ;;
+        codex)  session_file_paths=(~/.codex/sessions/*/*/*/rollout-*-"$session_id".jsonl(N)) ;;
     esac
     (( ${#session_file_paths} )) || return 1
     print -r -- "${session_file_paths[1]}"
@@ -1726,6 +1727,7 @@ function BUILD_AI_SESSION_RESUME_COMMAND() {
     case "$tool" in
         kiro)   print -r -- "KK --resume-id '$session_id'" ;;
         claude) print -r -- "CC -r '$session_id'" ;;
+        codex)  print -r -- "CX resume '$session_id'" ;;
     esac
 }
 
@@ -1854,6 +1856,14 @@ function RESOURCE_TMUX_CONFIG_IN_ALL_SERVERS() {
     tmux display-message "$message"
 }
 
+function COPY_TMUX_SELECTION_AS_ONE_LINE() {
+    local characters_to_remove='\r\n'
+    if [[ "$1" == "no-space" ]]; then
+        characters_to_remove='[:space:]'
+    fi
+    tr -d "$characters_to_remove" | tmux load-buffer -w -
+}
+
 function BUILD_TMUX_PANE_IDENTIFIER() {
     local -a pane_details=("${(@ps:\t:)$(tmux display-message -p -t "$TMUX_PANE" '#{socket_path}	#{pane_current_command}	#{pane_current_path}')}")
     print -r -- "tmux pane $TMUX_PANE on server ${pane_details[1]} (running ${pane_details[2]} in ${pane_details[3]/#$HOME/~})"
@@ -1937,7 +1947,7 @@ function TOAI() {
     CLEAN_TMUX_WINDOWS_AI_SESSIONS || return 1
     local -r MAX_SESSION_COUNT=15
     local -r BATTERY_SAVING_LAUNCHED_SESSION_COUNT=3
-    # written by the kiro/claude Stop hooks (ai/record_tmux_window_ai_session.sh) and cleaned above
+    # written by the kiro/claude/codex Stop hooks (ai/record_tmux_window_ai_session.sh) and cleaned above
     # to one line per session: the latest, so a later line was recorded more recently
     local tmux_windows_ai_sessions_file="$brain_parent_path/brain/ai/tmux_windows_ai_sessions.tsv"
     zmodload -F zsh/stat b:zstat
@@ -2150,6 +2160,32 @@ function TMUX_CLAUDE_FORK_NEW_WINDOW() {
     tmux send-keys -t "$window_id" "CC -r '$claude_session_id' --fork-session" Enter
 }
 
+# @codex_session_id is set on the pane by the codex Stop hook (ai/record_tmux_window_ai_session.sh)
+function TMUX_CODEX_FORK_NEW_WINDOW() {
+    local codex_session_id=$(tmux show-options -pqv -t "$TMUX_PANE" @codex_session_id)
+    if [[ -z "$codex_session_id" ]]; then
+        tmux display-message "No codex session recorded in this pane yet"
+        return 1
+    fi
+    local pane_path=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_current_path}')
+    # new-window -t takes a window, not a pane
+    local current_window_id=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
+    local window_id=$(tmux new-window -a -P -F '#{window_id}' -t "$current_window_id" -c "$pane_path")
+    tmux send-keys -t "$window_id" "CX fork '$codex_session_id'" Enter
+}
+
+# pane_current_command is the pane's foreground process: claude, codex and kiro-cli each run
+# as their own binary, so it names the tool even while it runs a subprocess
+function TMUX_AI_FORK_NEW_WINDOW() {
+    local pane_current_command=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_current_command}')
+    case "$pane_current_command" in
+        claude)   TMUX_CLAUDE_FORK_NEW_WINDOW ;;
+        codex)    TMUX_CODEX_FORK_NEW_WINDOW ;;
+        kiro-cli) TMUX_KIRO_FORK_NEW_WINDOW ;;
+        *)        tmux display-message "No AI tool to fork in this pane ('$pane_current_command' is running)"; return 1 ;;
+    esac
+}
+
 function KLS() {
     local brain_parent_path
     FD_BRAIN_PARENTS_SORT_BY_LAST_OPENED "$@" \
@@ -2173,10 +2209,6 @@ function KKER() {
     cd "$original_dir"
 }
 
-function CCR() {
-    CC --continue "$@" || CC "$@"
-}
-
 # claude code
 function CC() {
     # --settings layers our hooks (ai/claude/settings.json) on top of ~/.claude/settings.json
@@ -2189,24 +2221,18 @@ function KK() {
     kiro-cli chat --trust-all-tools "$@"
 }
 
-function KKR() {
-    kiro-cli chat --trust-all-tools --resume "$@"
+# codex
+function CX() {
+    # --dangerously-bypass-hook-trust runs ai/codex/hooks.json without re-trusting it after each edit
+    codex --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust "$@"
 }
-
 
 function AI() {
     case "$AI_TOOL" in
         claude) CC "$@" ;;
         kiro)   KK "$@" ;;
-        *)      echo "AI: AI_TOOL='$AI_TOOL' must be claude or kiro" >&2; return 1 ;;
-    esac
-}
-
-function AIR() {
-    case "$AI_TOOL" in
-        claude) CCR "$@" ;;
-        kiro)   KKR "$@" ;;
-        *)      echo "AIR: AI_TOOL='$AI_TOOL' must be claude or kiro" >&2; return 1 ;;
+        codex)  CX "$@" ;;
+        *)      echo "AI: AI_TOOL='$AI_TOOL' must be claude, kiro or codex" >&2; return 1 ;;
     esac
 }
 

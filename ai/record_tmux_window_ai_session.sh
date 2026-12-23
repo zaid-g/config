@@ -1,10 +1,10 @@
 #!/bin/sh
-# Stop-hook helper for kiro and claude code: remembers which tmux window a
+# Stop-hook helper for kiro, claude code and codex: remembers which tmux window a
 # session runs in. Reads the hook's stdin JSON (session_id, cwd) and appends
 #   <datetime> <tool> <session_id> <window name> <window position> <cwd>   (tab-separated)
 # to <brain parent>/brain/ai/tmux_windows_ai_sessions.tsv, only when the window name
 # position or cwd for that session changed. Latest line per session wins.
-# Usage: record_tmux_window_ai_session.sh <kiro|claude> < hook_input.json
+# Usage: record_tmux_window_ai_session.sh <kiro|claude|codex> < hook_input.json
 tool="$1"
 [ -n "$TMUX_PANE" ] || exit 0
 
@@ -13,8 +13,8 @@ session_id=$(printf '%s\n' "$parsed" | sed -n 1p)
 cwd=$(printf '%s\n' "$parsed" | sed -n 2p)
 [ -n "$session_id" ] && [ -n "$cwd" ] || exit 0
 
-# lets TMUX_CLAUDE_FORK_NEW_WINDOW find the session running in this pane
-[ "$tool" = "claude" ] && tmux set-option -p -t "$TMUX_PANE" @claude_session_id "$session_id" 2>/dev/null
+# lets TMUX_CLAUDE_FORK_NEW_WINDOW and TMUX_CODEX_FORK_NEW_WINDOW find the session running in this pane
+tmux set-option -p -t "$TMUX_PANE" "@${tool}_session_id" "$session_id" 2>/dev/null
 
 window_name=$(tmux display-message -p -t "$TMUX_PANE" '#{window_name}' 2>/dev/null) || exit 0
 window_position=$(tmux display-message -p -t "$TMUX_PANE" '#{window_index}' 2>/dev/null) || exit 0

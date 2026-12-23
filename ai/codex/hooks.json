@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "~/doc/config/config/ai/codex/stop_hook.sh" }
+        ]
+      }
+    ]
+  }
+}

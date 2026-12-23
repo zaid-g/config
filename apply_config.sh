@@ -223,6 +223,12 @@ chmod +x ~/doc/config/config/ai/*.sh ~/doc/config/config/ai/*/*.sh
 mkdir -p ~/.kiro/hooks
 cp ~/doc/config/config/ai/kiro/hooks/*.json ~/.kiro/hooks/
 
+# %% -------- [codex] ----------:
+echo "--- codex ---"
+
+mkdir -p ~/.codex
+cp ~/doc/config/config/ai/codex/hooks.json ~/.codex/hooks.json
+
 # %% -------- [claude code] ----------:
 echo "--- claude code ---"
 
