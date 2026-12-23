@@ -2240,7 +2240,7 @@ export AI_TOOL=claude
 
 #  %% -------- [sleep management caff nocaff driving mode] ----------:
 
-function CAFF() {
+function WAKELOCK() {
     local hours="${1:-6}"
     local seconds=$(( hours * 3600 ))
     if [[ "$OSTYPE" == "darwin"* ]]
@@ -2253,7 +2253,7 @@ function CAFF() {
     fi
 }
 
-function NOCAFF() {
+function NOWAKELOCK() {
     if [[ "$OSTYPE" == "darwin"* ]]
     then
         pkill caffeinate && echo "Killed caffeinate" || echo "No caffeinate process found"
@@ -2262,13 +2262,13 @@ function NOCAFF() {
     fi
 }
 
-alias LIDCAFF='sudo pmset -a disablesleep 1'
-alias NOLIDCAFF='sudo pmset -a disablesleep 0'
+alias LIDWAKELOCK='sudo pmset -a disablesleep 1'
+alias NOLIDWAKELOCK='sudo pmset -a disablesleep 0'
 # driving mode os x. Need:
 # export BT_HEADSET=""
 # export HOTSPOT_SSID=""
-alias DM='LIDCAFF && blueutil --connect $BT_HEADSET && networksetup -setairportpower en0 on && networksetup -setairportnetwork en0 "$HOTSPOT_SSID" "$(security find-generic-password -a "$HOTSPOT_SSID" -w)"'
-alias NODM='networksetup -removepreferredwirelessnetwork en0 "$HOTSPOT_SSID" && networksetup -setairportpower en0 off && sleep 1 && networksetup -setairportpower en0 on && NOLIDCAFF'
+alias DM='LIDWAKELOCK && blueutil --connect $BT_HEADSET && networksetup -setairportpower en0 on && networksetup -setairportnetwork en0 "$HOTSPOT_SSID" "$(security find-generic-password -a "$HOTSPOT_SSID" -w)"'
+alias NODM='networksetup -removepreferredwirelessnetwork en0 "$HOTSPOT_SSID" && networksetup -setairportpower en0 off && sleep 1 && networksetup -setairportpower en0 on && NOLIDWAKELOCK'
 
 # %% -------- [docker] ----------:
 
